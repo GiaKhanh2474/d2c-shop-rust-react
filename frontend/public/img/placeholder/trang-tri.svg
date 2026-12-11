@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300" role="img" aria-label="trang-tri">
+<rect width="400" height="300" fill="#EDE9FE"/>
+<circle cx="200" cy="150" r="120" fill="#FFFFFF" opacity="0.45"/>
+<path d="M165 225 L155 160 L245 160 L235 225 Z" fill="#FFFFFF" stroke="#134E4A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><path d="M200 160 L200 105" stroke="#134E4A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><ellipse cx="175" cy="105" rx="25" ry="14" fill="#5EEAD4" stroke="#134E4A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><ellipse cx="225" cy="90" rx="25" ry="14" fill="#5EEAD4" stroke="#134E4A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

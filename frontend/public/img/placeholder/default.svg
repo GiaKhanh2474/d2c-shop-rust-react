@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300" role="img" aria-label="default">
+<rect width="400" height="300" fill="#DCFCE7"/>
+<circle cx="200" cy="150" r="120" fill="#FFFFFF" opacity="0.45"/>
+<rect x="130" y="85" width="140" height="120" rx="12" fill="#FFFFFF" stroke="#134E4A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="170" cy="125" r="14" fill="#F59E0B"/><path d="M135 195 L185 150 L215 175 L240 155 L268 195" fill="none" stroke="#134E4A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

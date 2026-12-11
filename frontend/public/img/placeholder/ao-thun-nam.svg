@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300" role="img" aria-label="ao-thun-nam">
+<rect width="400" height="300" fill="#CCFBF1"/>
+<circle cx="200" cy="150" r="120" fill="#FFFFFF" opacity="0.45"/>
+<path d="M150 80 L120 95 L95 135 L125 150 L140 130 L140 215 L260 215 L260 130 L275 150 L305 135 L280 95 L250 80 Q200 110 150 80 Z" fill="#FFFFFF" stroke="#134E4A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,914 @@
+openapi: 3.0.3
+info:
+  title: ecommerce-d2c API
+  version: 1.0.0
+  description: |
+    REST/JSON API for the D2C e-commerce platform. All paths are under /api/v1.
+    Money fields are integers in VND (suffix `_vnd`). Errors use the Error envelope.
+    Roles: BUYER, SELLER, ADMIN. `x-roles` on each operation lists who may call it.
+servers:
+  - url: https://localhost/api/v1
+tags:
+  - name: health
+  - name: auth
+  - name: catalog
+  - name: cart
+  - name: addresses
+  - name: orders
+  - name: payments
+  - name: reviews
+  - name: seller
+  - name: admin
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Client-generated UUID. Duplicate requests return the original response with `Idempotent-Replayed true`.
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    IdempotencyKeyRequired:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Must equal the `csrf_token` cookie (double submit).
+      schema: { type: string }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+              description: |
+                VALIDATION_FAILED, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, OUT_OF_STOCK,
+                INVALID_STATE_TRANSITION, RATE_LIMITED, IDEMPOTENCY_KEY_REUSED, REQUEST_IN_PROGRESS,
+                INVALID_SIGNATURE, COUPON_INVALID, REVIEW_NOT_ALLOWED, ACCOUNT_DISABLED, SERVICE_UNAVAILABLE, INTERNAL
+            message: { type: string }
+            details: { type: object, additionalProperties: true, nullable: true }
+            request_id: { type: string }
+    Role:
+      type: string
+      enum: [BUYER, SELLER, ADMIN]
+    User:
+      type: object
+      required: [id, email, full_name, role, is_active, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        full_name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+    AuthResponse:
+      type: object
+      required: [access_token, expires_in, user]
+      properties:
+        access_token: { type: string }
+        expires_in: { type: integer, description: seconds }
+        user: { $ref: '#/components/schemas/User' }
+    Category:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id: { type: string, format: uuid }
+        parent_id: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        slug: { type: string }
+    Variant:
+      type: object
+      required: [id, sku, price_vnd, stock]
+      properties:
+        id: { type: string, format: uuid }
+        sku: { type: string }
+        size: { type: string, nullable: true }
+        color: { type: string, nullable: true }
+        price_vnd: { type: integer, format: int64, minimum: 0 }
+        stock: { type: integer, minimum: 0 }
+    ProductImage:
+      type: object
+      required: [url, alt]
+      properties:
+        url: { type: string }
+        alt: { type: string }
+        position: { type: integer }
+    ProductSummary:
+      type: object
+      required: [id, slug, name, min_price_vnd, rating_avg, rating_count, sold_count]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        thumbnail_url: { type: string, nullable: true }
+        min_price_vnd: { type: integer, format: int64 }
+        max_price_vnd: { type: integer, format: int64 }
+        rating_avg: { type: number, description: 'Display only, 0-5, one decimal. Not money.' }
+        rating_count: { type: integer }
+        sold_count: { type: integer }
+        in_stock: { type: boolean }
+    Product:
+      allOf:
+        - $ref: '#/components/schemas/ProductSummary'
+        - type: object
+          required: [description, status, category, seller_id, variants, images]
+          properties:
+            description: { type: string }
+            status: { type: string, enum: [DRAFT, ACTIVE, ARCHIVED] }
+            category: { $ref: '#/components/schemas/Category' }
+            seller_id: { type: string, format: uuid }
+            variants: { type: array, items: { $ref: '#/components/schemas/Variant' } }
+            images: { type: array, items: { $ref: '#/components/schemas/ProductImage' } }
+    ProductInput:
+      type: object
+      required: [name, description, category_id, status, variants, images]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 200 }
+        description: { type: string, maxLength: 10000 }
+        category_id: { type: string, format: uuid }
+        status: { type: string, enum: [DRAFT, ACTIVE, ARCHIVED] }
+        variants:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [sku, price_vnd, stock]
+            properties:
+              id: { type: string, format: uuid, description: present when updating an existing variant }
+              sku: { type: string, minLength: 1, maxLength: 64 }
+              size: { type: string, maxLength: 20, nullable: true }
+              color: { type: string, maxLength: 30, nullable: true }
+              price_vnd: { type: integer, format: int64, minimum: 0, maximum: 1000000000 }
+              stock: { type: integer, minimum: 0, maximum: 1000000 }
+        images:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/ProductImage' }
+    Paged:
+      type: object
+      required: [page, page_size, total]
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer, format: int64 }
+    CartItem:
+      type: object
+      required: [id, variant_id, product_id, product_name, product_slug, quantity, unit_price_vnd, line_total_vnd, available_stock]
+      properties:
+        id: { type: string, format: uuid }
+        variant_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        product_name: { type: string }
+        product_slug: { type: string }
+        thumbnail_url: { type: string, nullable: true }
+        size: { type: string, nullable: true }
+        color: { type: string, nullable: true }
+        quantity: { type: integer, minimum: 1 }
+        unit_price_vnd: { type: integer, format: int64 }
+        line_total_vnd: { type: integer, format: int64 }
+        available_stock: { type: integer }
+    Cart:
+      type: object
+      required: [items, subtotal_vnd]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CartItem' } }
+        subtotal_vnd: { type: integer, format: int64 }
+    Address:
+      type: object
+      required: [id, recipient_name, phone, line1, ward, district, province, is_default]
+      properties:
+        id: { type: string, format: uuid }
+        recipient_name: { type: string, maxLength: 100 }
+        phone: { type: string, pattern: '^(\+84|0)[0-9]{9,10}$' }
+        line1: { type: string, maxLength: 200 }
+        ward: { type: string, maxLength: 100 }
+        district: { type: string, maxLength: 100 }
+        province: { type: string, maxLength: 100 }
+        is_default: { type: boolean }
+    AddressInput:
+      type: object
+      required: [recipient_name, phone, line1, ward, district, province]
+      properties:
+        recipient_name: { type: string, minLength: 1, maxLength: 100 }
+        phone: { type: string, pattern: '^(\+84|0)[0-9]{9,10}$' }
+        line1: { type: string, minLength: 1, maxLength: 200 }
+        ward: { type: string, minLength: 1, maxLength: 100 }
+        district: { type: string, minLength: 1, maxLength: 100 }
+        province: { type: string, minLength: 1, maxLength: 100 }
+        is_default: { type: boolean, default: false }
+    Quote:
+      type: object
+      required: [subtotal_vnd, discount_vnd, shipping_fee_vnd, total_vnd]
+      properties:
+        subtotal_vnd: { type: integer, format: int64 }
+        discount_vnd: { type: integer, format: int64 }
+        shipping_fee_vnd: { type: integer, format: int64 }
+        total_vnd: { type: integer, format: int64 }
+        coupon_code: { type: string, nullable: true }
+    OrderStatus:
+      type: string
+      enum: [PENDING, PAID, SHIPPED, DELIVERED, CANCELLED]
+    OrderItem:
+      type: object
+      required: [variant_id, product_id, product_name, quantity, unit_price_vnd, line_total_vnd]
+      properties:
+        variant_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        product_name: { type: string }
+        sku: { type: string }
+        size: { type: string, nullable: true }
+        color: { type: string, nullable: true }
+        quantity: { type: integer }
+        unit_price_vnd: { type: integer, format: int64 }
+        line_total_vnd: { type: integer, format: int64 }
+    OrderEvent:
+      type: object
+      required: [type, created_at]
+      properties:
+        type: { type: string, description: 'CREATED, PAID, SHIPPED, DELIVERED, CANCELLED, EXPIRED, REFUND_REQUIRED' }
+        from_status: { $ref: '#/components/schemas/OrderStatus' }
+        to_status: { $ref: '#/components/schemas/OrderStatus' }
+        actor_id: { type: string, format: uuid, nullable: true }
+        note: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+    Order:
+      type: object
+      required: [id, code, buyer_id, status, items, subtotal_vnd, discount_vnd, shipping_fee_vnd, total_vnd, shipping_address, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, description: 'Human-readable, e.g. DH20261211-8F3K2A' }
+        buyer_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        items: { type: array, items: { $ref: '#/components/schemas/OrderItem' } }
+        subtotal_vnd: { type: integer, format: int64 }
+        discount_vnd: { type: integer, format: int64 }
+        shipping_fee_vnd: { type: integer, format: int64 }
+        total_vnd: { type: integer, format: int64 }
+        coupon_code: { type: string, nullable: true }
+        shipping_address: { $ref: '#/components/schemas/Address' }
+        events: { type: array, items: { $ref: '#/components/schemas/OrderEvent' } }
+        expires_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    Review:
+      type: object
+      required: [id, product_id, user_id, user_name, rating, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        user_name: { type: string }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        content: { type: string, nullable: true, maxLength: 2000 }
+        created_at: { type: string, format: date-time }
+    AuditLog:
+      type: object
+      required: [id, actor_id, action, target_type, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_id: { type: string, format: uuid }
+        actor_email: { type: string }
+        action: { type: string }
+        target_type: { type: string }
+        target_id: { type: string, nullable: true }
+        before: { type: object, nullable: true, additionalProperties: true }
+        after: { type: object, nullable: true, additionalProperties: true }
+        ip: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+
+security:
+  - bearer: []
+
+paths:
+  /health/live:
+    get:
+      tags: [health]
+      security: []
+      summary: Liveness probe
+      responses: { '200': { description: OK } }
+  /health/ready:
+    get:
+      tags: [health]
+      security: []
+      summary: Readiness probe (PostgreSQL + Redis)
+      responses:
+        '200': { description: Ready }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /auth/register:
+    post:
+      tags: [auth]
+      security: []
+      summary: Register a BUYER account (FR-001)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, full_name]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, minLength: 8, maxLength: 128 }
+                full_name: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /auth/login:
+    post:
+      tags: [auth]
+      security: []
+      summary: Log in (FR-002). Rate limited 5/min per IP+email. Sets refresh_token and csrf_token cookies.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /auth/refresh:
+    post:
+      tags: [auth]
+      security: []
+      summary: Rotate refresh token (FR-003). Requires refresh_token cookie and X-CSRF-Token.
+      parameters: [{ $ref: '#/components/parameters/CsrfToken' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      security: []
+      summary: Revoke refresh token family (FR-004)
+      parameters: [{ $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '204': { description: Logged out } }
+  /auth/me:
+    get:
+      tags: [auth]
+      x-roles: [BUYER, SELLER, ADMIN]
+      summary: Current user
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /categories:
+    get:
+      tags: [catalog]
+      security: []
+      summary: List all categories (flat; build the tree with parent_id)
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Category' } } } }
+  /products:
+    get:
+      tags: [catalog]
+      security: []
+      summary: Search, filter and paginate ACTIVE products (FR-024..026). Cached.
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: category, in: query, description: category slug (includes descendants), schema: { type: string } }
+        - { name: min_price, in: query, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: max_price, in: query, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: min_rating, in: query, schema: { type: integer, minimum: 1, maximum: 5 } }
+        - { name: size, in: query, schema: { type: string } }
+        - { name: color, in: query, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string, enum: [newest, price_asc, price_desc, rating, best_selling], default: newest } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paged'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ProductSummary' } }
+  /products/{slug}:
+    get:
+      tags: [catalog]
+      security: []
+      summary: Product detail (FR-027). Cached.
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /products/{id}/reviews:
+    get:
+      tags: [reviews]
+      security: []
+      summary: List reviews of a product
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paged'
+                  - type: object
+                    required: [items]
+                    properties: { items: { type: array, items: { $ref: '#/components/schemas/Review' } } }
+    post:
+      tags: [reviews]
+      x-roles: [BUYER]
+      summary: Review a purchased (DELIVERED) product (FR-070, FR-071)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                content: { type: string, maxLength: 2000 }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Review' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /cart:
+    get:
+      tags: [cart]
+      x-roles: [BUYER]
+      summary: Get persistent cart (FR-030)
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cart' } } } } }
+  /cart/items:
+    post:
+      tags: [cart]
+      x-roles: [BUYER]
+      summary: Add variant to cart (adds to existing quantity) (FR-031)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variant_id, quantity]
+              properties:
+                variant_id: { type: string, format: uuid }
+                quantity: { type: integer, minimum: 1, maximum: 999 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cart' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /cart/items/{id}:
+    patch:
+      tags: [cart]
+      x-roles: [BUYER]
+      summary: Set quantity of a cart item
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties: { quantity: { type: integer, minimum: 1, maximum: 999 } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cart' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [cart]
+      x-roles: [BUYER]
+      summary: Remove cart item
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cart' } } } } }
+
+  /addresses:
+    get:
+      tags: [addresses]
+      x-roles: [BUYER]
+      summary: List my addresses (FR-032)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Address' } } } } }
+    post:
+      tags: [addresses]
+      x-roles: [BUYER]
+      summary: Create address
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AddressInput' } } } }
+      responses: { '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Address' } } } } }
+  /addresses/{id}:
+    put:
+      tags: [addresses]
+      x-roles: [BUYER]
+      summary: Update own address
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/AddressInput' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Address' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [addresses]
+      x-roles: [BUYER]
+      summary: Delete own address
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '204': { description: Deleted } }
+
+  /checkout/quote:
+    post:
+      tags: [orders]
+      x-roles: [BUYER]
+      summary: Price the current cart with address and optional coupon (FR-033, FR-034). No side effects.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address_id]
+              properties:
+                address_id: { type: string, format: uuid }
+                coupon_code: { type: string, maxLength: 40 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } } }
+        '422': { $ref: '#/components/responses/Error' }
+  /orders:
+    post:
+      tags: [orders]
+      x-roles: [BUYER]
+      summary: Checkout the cart into a PENDING order, reserving stock atomically (FR-035, FR-060). Rate limited 10/min.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKeyRequired' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address_id]
+              properties:
+                address_id: { type: string, format: uuid }
+                coupon_code: { type: string, maxLength: 40 }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [orders]
+      x-roles: [BUYER, SELLER, ADMIN]
+      summary: List orders visible to the caller (FR-043)
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/OrderStatus' } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paged'
+                  - type: object
+                    required: [items]
+                    properties: { items: { type: array, items: { $ref: '#/components/schemas/Order' } } }
+  /orders/{id}:
+    get:
+      tags: [orders]
+      x-roles: [BUYER, SELLER, ADMIN]
+      summary: Order detail with events (ownership enforced)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /orders/{id}/cancel:
+    post:
+      tags: [orders]
+      x-roles: [BUYER, ADMIN]
+      summary: Cancel (buyer - own PENDING; admin - PENDING or PAID). Restores stock (FR-041).
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string, maxLength: 500 } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /orders/{id}/status:
+    post:
+      tags: [orders]
+      x-roles: [SELLER, ADMIN]
+      summary: Advance fulfilment status PAID→SHIPPED→DELIVERED (FR-044)
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [SHIPPED, DELIVERED] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /orders/{id}/payments:
+    post:
+      tags: [payments]
+      x-roles: [BUYER]
+      summary: Start payment for own PENDING order (FR-051)
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, provider, redirect_url]
+                properties:
+                  payment_id: { type: string, format: uuid }
+                  provider: { type: string, enum: [fake, stripe, vnpay] }
+                  redirect_url: { type: string }
+        '409': { $ref: '#/components/responses/Error' }
+  /payments/webhook/{provider}:
+    post:
+      tags: [payments]
+      security: []
+      summary: Gateway webhook. HMAC-verified before processing (FR-052, FR-053).
+      parameters: [{ name: provider, in: path, required: true, schema: { type: string, enum: [fake, stripe, vnpay] } }]
+      requestBody: { required: true, content: { '*/*': { schema: { type: string } } } }
+      responses:
+        '200': { description: Accepted (also for duplicates) }
+        '401': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [payments]
+      security: []
+      summary: VNPay IPN (query string, HMAC-SHA512 verified). Replies {RspCode, Message}.
+      parameters: [{ name: provider, in: path, required: true, schema: { type: string, enum: [vnpay] } }]
+      responses:
+        '200': { description: Acknowledged }
+        '401': { $ref: '#/components/responses/Error' }
+  /payments/fake/{payment_id}/complete:
+    get:
+      tags: [payments]
+      security: []
+      summary: Local fake gateway page target. Only when PAYMENT_PROVIDER=fake. Signs and delivers a webhook, then redirects to the SPA.
+      parameters:
+        - { name: payment_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: result, in: query, schema: { type: string, enum: [success, fail], default: success } }
+      responses: { '303': { description: Redirect to /orders/{id} } }
+
+  /seller/products:
+    get:
+      tags: [seller]
+      x-roles: [SELLER, ADMIN]
+      summary: List products owned by caller (admin sees all), any status
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [DRAFT, ACTIVE, ARCHIVED] } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paged'
+                  - type: object
+                    required: [items]
+                    properties: { items: { type: array, items: { $ref: '#/components/schemas/Product' } } }
+    post:
+      tags: [seller]
+      x-roles: [SELLER, ADMIN]
+      summary: Create product with variants (FR-021..023)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProductInput' } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /seller/products/{id}:
+    get:
+      tags: [seller]
+      x-roles: [SELLER, ADMIN]
+      summary: Get own product for editing
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [seller]
+      x-roles: [SELLER, ADMIN]
+      summary: Replace product and variants (ownership enforced; variants missing from input are archived)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ProductInput' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /admin/dashboard:
+    get:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: Overview metrics (FR-080)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orders_by_status, revenue_today_vnd, revenue_7d_vnd, revenue_30d_vnd, low_stock]
+                properties:
+                  orders_by_status: { type: object, additionalProperties: { type: integer } }
+                  revenue_today_vnd: { type: integer, format: int64 }
+                  revenue_7d_vnd: { type: integer, format: int64 }
+                  revenue_30d_vnd: { type: integer, format: int64 }
+                  low_stock:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        variant_id: { type: string, format: uuid }
+                        product_name: { type: string }
+                        sku: { type: string }
+                        stock: { type: integer }
+  /admin/users:
+    get:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: List/search users (FR-010)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { $ref: '#/components/schemas/Role' } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paged'
+                  - type: object
+                    required: [items]
+                    properties: { items: { type: array, items: { $ref: '#/components/schemas/User' } } }
+    post:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: Create account with any role (FR-011). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, full_name, role]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 128 }
+                full_name: { type: string, minLength: 1, maxLength: 100 }
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/users/{id}/status:
+    post:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: Enable/disable account (FR-012). Audited. Admin cannot disable self.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [is_active], properties: { is_active: { type: boolean } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+  /admin/users/{id}/role:
+    post:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: Assign role (FR-013). Audited. Admin cannot change own role.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [role], properties: { role: { $ref: '#/components/schemas/Role' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+  /admin/audit-logs:
+    get:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: Read audit log (FR-015)
+      parameters:
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paged'
+                  - type: object
+                    required: [items]
+                    properties: { items: { type: array, items: { $ref: '#/components/schemas/AuditLog' } } }
+  /admin/categories:
+    post:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: Create category (FR-020). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                parent_id: { type: string, format: uuid, nullable: true }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Category' } } } }
+  /admin/coupons:
+    get:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: List coupons
+      responses: { '200': { description: OK } }
+    post:
+      tags: [admin]
+      x-roles: [ADMIN]
+      summary: Create coupon (FR-034). Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, kind, value]
+              properties:
+                code: { type: string, pattern: '^[A-Z0-9_-]{3,40}$' }
+                kind: { type: string, enum: [PERCENT, FIXED] }
+                value: { type: integer, format: int64, minimum: 1 }
+                min_order_vnd: { type: integer, format: int64, minimum: 0 }
+                max_discount_vnd: { type: integer, format: int64, minimum: 0, nullable: true }
+                starts_at: { type: string, format: date-time, nullable: true }
+                ends_at: { type: string, format: date-time, nullable: true }
+                usage_limit: { type: integer, minimum: 1, nullable: true }
+      responses: { '201': { description: Created } }

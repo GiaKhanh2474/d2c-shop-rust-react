@@ -1,0 +1,5 @@
+# Entry point so `docker compose up --build` works from the repository root.
+# The stack itself is defined in infra/docker-compose.yml.
+include:
+  - path: infra/docker-compose.yml
+    env_file: .env

@@ -1,0 +1,23 @@
+# Secrets: only .env.example is committed.
+.env
+.env.*
+!.env.example
+
+# TLS material generated locally by infra/certs/gen-cert.sh
+infra/certs/*.pem
+infra/certs/*.key
+infra/certs/*.crt
+
+# Build output
+backend/target/
+frontend/node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+frontend/coverage/
+
+# Tooling
+graphify-out/
+*.log
+.DS_Store
+Thumbs.db
