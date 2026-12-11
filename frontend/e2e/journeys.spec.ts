@@ -10,9 +10,14 @@ test.describe('buyer journey', () => {
     await page.goto('/search?sort=best_selling');
     await page.locator('.product-card').first().click();
 
-    // Pick the first available option in each option group.
-    for (const group of await page.locator('.option-group[role="group"]').all()) {
-      await group.locator('button.chip:not([disabled])').first().click();
+    // Wait for the variant options, then pick the first available option in each group that has
+    // no selection yet (clicking a selected chip toggles it off).
+    const groups = page.locator('.option-group[role="group"]');
+    await expect(groups.first()).toBeVisible();
+    for (const group of await groups.all()) {
+      if ((await group.locator('button.chip[aria-pressed="true"]').count()) === 0) {
+        await group.locator('button.chip:not([disabled])').first().click();
+      }
     }
     await page.getByRole('button', { name: 'Thêm vào giỏ' }).first().click();
     await expect(page.getByText('Đã thêm vào giỏ')).toBeVisible();
@@ -57,7 +62,7 @@ test.describe('seller journey', () => {
     await page.goto('/seller/products/new');
     await page.getByLabel('Tên sản phẩm').fill(name);
     await page.getByLabel('Mô tả', { exact: true }).fill('Sản phẩm tạo bởi kiểm thử tự động.');
-    await page.getByLabel('Danh mục').selectOption({ index: 1 });
+    await page.getByRole('combobox', { name: 'Danh mục' }).selectOption({ index: 1 });
     await page.getByLabel('Trạng thái').selectOption('ACTIVE');
     await page.getByLabel('SKU').fill(`E2E-${uniqueSuffix()}`);
     await page.getByLabel('Kích cỡ').fill('M');
@@ -91,5 +96,29 @@ test.describe('admin journey', () => {
     await expect(page.getByRole('cell', { name: 'buyer@example.com' })).toBeVisible();
     await page.getByRole('link', { name: 'Nhật ký quản trị' }).click();
     await expect(page.getByRole('heading', { name: 'Nhật ký quản trị' })).toBeVisible();
+  });
+
+  test('admin adds a product from the UI and it appears in the store', async ({ page }) => {
+    const name = `Sản phẩm admin E2E ${uniqueSuffix()}`;
+    await login(page, adminEmail, adminPassword);
+    await page.goto('/admin/products');
+    await page.getByRole('link', { name: 'Thêm sản phẩm' }).first().click();
+    await expect(page).toHaveURL(/\/admin\/products\/new/);
+    await page.getByLabel('Tên sản phẩm').fill(name);
+    await page.getByLabel('Mô tả', { exact: true }).fill('Sản phẩm do quản trị viên thêm qua giao diện.');
+    await page.getByRole('combobox', { name: 'Danh mục' }).selectOption({ index: 1 });
+    await page.getByLabel('Trạng thái').selectOption('ACTIVE');
+    await page.getByLabel('SKU').fill(`ADM-${uniqueSuffix()}`);
+    await page.getByLabel('Kích cỡ').fill('L');
+    await page.getByLabel('Màu', { exact: true }).fill('Đen');
+    await page.getByLabel('Giá (₫)').fill('259000');
+    await page.getByLabel('Tồn kho').fill('5');
+    await page.getByRole('button', { name: 'Lưu' }).click();
+    await expect(page.getByText('Đã lưu sản phẩm.')).toBeVisible();
+    await expect(page.getByRole('cell', { name })).toBeVisible();
+
+    // The catalog cache is invalidated on write, so the storefront search finds it at once.
+    await page.goto(`/search?q=${encodeURIComponent(name)}`);
+    await expect(page.locator('.product-card', { hasText: name })).toBeVisible();
   });
 });

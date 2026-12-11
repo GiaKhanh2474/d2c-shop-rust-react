@@ -1,0 +1,128 @@
+                                                                              QUERY PLAN                                                                               
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=201.68..535.08 rows=20 width=125) (actual time=3.585..3.605 rows=20 loops=1)
+   Buffers: shared hit=2150
+   ->  WindowAgg  (cost=201.68..4802.64 rows=276 width=125) (actual time=3.583..3.601 rows=20 loops=1)
+         Buffers: shared hit=2150
+         ->  Nested Loop Semi Join  (cost=201.68..3243.09 rows=276 width=114) (actual time=0.167..1.737 rows=183 loops=1)
+               Join Filter: (sub.id = p.category_id)
+               Rows Removed by Join Filter: 369
+               Buffers: shared hit=2044
+               ->  Index Scan using idx_products_active_sold on products p  (cost=0.28..1167.26 rows=552 width=130) (actual time=0.069..1.533 rows=552 loops=1)
+                     Filter: (search_vector @@ '''ao'''::tsquery)
+                     Rows Removed by Filter: 1470
+                     Buffers: shared hit=2041
+               ->  Materialize  (cost=201.40..208.93 rows=301 width=16) (actual time=0.000..0.000 rows=1 loops=552)
+                     Buffers: shared hit=3
+                     ->  CTE Scan on sub  (cost=201.40..207.42 rows=301 width=16) (actual time=0.025..0.065 rows=1 loops=1)
+                           Buffers: shared hit=3
+                           CTE sub
+                             ->  Recursive Union  (cost=0.15..201.40 rows=301 width=16) (actual time=0.024..0.063 rows=1 loops=1)
+                                   Buffers: shared hit=3
+                                   ->  Index Scan using categories_slug_key on categories  (cost=0.15..8.17 rows=1 width=16) (actual time=0.022..0.023 rows=1 loops=1)
+                                         Index Cond: (slug = 'ao-thun-nam'::text)
+                                         Buffers: shared hit=2
+                                   ->  Hash Join  (cost=0.33..19.02 rows=30 width=16) (actual time=0.037..0.038 rows=0 loops=1)
+                                         Hash Cond: (ch.parent_id = sub_1.id)
+                                         Buffers: shared hit=1
+                                         ->  Seq Scan on categories ch  (cost=0.00..16.10 rows=610 width=32) (actual time=0.017..0.018 rows=16 loops=1)
+                                               Buffers: shared hit=1
+                                         ->  Hash  (cost=0.20..0.20 rows=10 width=16) (actual time=0.008..0.008 rows=1 loops=1)
+                                               Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                               ->  WorkTable Scan on sub sub_1  (cost=0.00..0.20 rows=10 width=16) (actual time=0.001..0.001 rows=1 loops=1)
+         SubPlan 2
+           ->  Seq Scan on product_variants iv  (cost=0.00..182.55 rows=6124 width=16) (actual time=0.017..0.951 rows=6124 loops=1)
+                 Filter: (is_active AND (stock > 0))
+                 Buffers: shared hit=106
+ Planning:
+   Buffers: shared hit=604
+ Planning Time: 18.586 ms
+ Execution Time: 3.789 ms
+(38 rows)
+
+                                                                         QUERY PLAN                                                                         
+------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.28..7.85 rows=20 width=77) (actual time=1.038..1.042 rows=20 loops=1)
+   Buffers: shared hit=197
+   ->  WindowAgg  (cost=0.28..765.39 rows=2022 width=77) (actual time=1.037..1.040 rows=20 loops=1)
+         Buffers: shared hit=197
+         ->  Index Scan using idx_products_active_newest on products p  (cost=0.28..740.11 rows=2022 width=69) (actual time=0.017..0.619 rows=2022 loops=1)
+               Buffers: shared hit=197
+ Planning:
+   Buffers: shared hit=5
+ Planning Time: 0.177 ms
+ Execution Time: 1.101 ms
+(10 rows)
+
+                                                              QUERY PLAN                                                              
+--------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=0.43..16.49 rows=1 width=537) (actual time=0.027..0.028 rows=1 loops=1)
+   Buffers: shared hit=5
+   ->  Index Scan using products_slug_key on products p  (cost=0.28..8.29 rows=1 width=473) (actual time=0.013..0.014 rows=1 loops=1)
+         Index Cond: (slug = 'mau-1234'::text)
+         Buffers: shared hit=3
+   ->  Index Scan using categories_pkey on categories c  (cost=0.15..8.17 rows=1 width=80) (actual time=0.012..0.012 rows=1 loops=1)
+         Index Cond: (id = p.category_id)
+         Buffers: shared hit=2
+ Planning:
+   Buffers: shared hit=9
+ Planning Time: 0.207 ms
+ Execution Time: 0.046 ms
+(12 rows)
+
+                                                             QUERY PLAN                                                              
+-------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=23.15..23.16 rows=3 width=106) (actual time=0.039..0.039 rows=3 loops=1)
+   Sort Key: v.price_vnd, v.id
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=12
+   InitPlan 1 (returns $0)
+     ->  Index Scan using products_slug_key on products  (cost=0.28..8.29 rows=1 width=16) (actual time=0.003..0.003 rows=1 loops=1)
+           Index Cond: (slug = 'mau-1234'::text)
+           Buffers: shared hit=3
+   ->  Bitmap Heap Scan on product_variants v  (cost=4.31..14.83 rows=3 width=106) (actual time=0.019..0.020 rows=3 loops=1)
+         Recheck Cond: (product_id = $0)
+         Filter: is_active
+         Heap Blocks: exact=1
+         Buffers: shared hit=6
+         ->  Bitmap Index Scan on idx_variants_product  (cost=0.00..4.30 rows=3 width=0) (actual time=0.016..0.016 rows=3 loops=1)
+               Index Cond: (product_id = $0)
+               Buffers: shared hit=5
+ Planning:
+   Buffers: shared hit=26
+ Planning Time: 0.233 ms
+ Execution Time: 0.057 ms
+(20 rows)
+
+                                                                            QUERY PLAN                                                                            
+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ LockRows  (cost=55.98..56.03 rows=4 width=157) (actual time=0.024..0.025 rows=0 loops=1)
+   Buffers: shared hit=4
+   InitPlan 1 (returns $0)
+     ->  Index Scan using users_email_key on users  (cost=0.15..8.17 rows=1 width=16) (actual time=0.013..0.014 rows=1 loops=1)
+           Index Cond: (email = 'buyer@example.com'::text)
+           Buffers: shared hit=2
+   ->  Sort  (cost=47.82..47.83 rows=4 width=157) (actual time=0.024..0.024 rows=0 loops=1)
+         Sort Key: v.id
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=4
+         ->  Nested Loop  (cost=4.74..47.78 rows=4 width=157) (actual time=0.018..0.019 rows=0 loops=1)
+               Buffers: shared hit=4
+               ->  Nested Loop  (cost=4.46..45.84 rows=4 width=106) (actual time=0.018..0.018 rows=0 loops=1)
+                     Buffers: shared hit=4
+                     ->  Bitmap Heap Scan on cart_items ci  (cost=4.18..12.64 rows=4 width=26) (actual time=0.018..0.018 rows=0 loops=1)
+                           Recheck Cond: (user_id = $0)
+                           Buffers: shared hit=4
+                           ->  Bitmap Index Scan on cart_items_user_id_variant_id_key  (cost=0.00..4.18 rows=4 width=0) (actual time=0.017..0.017 rows=0 loops=1)
+                                 Index Cond: (user_id = $0)
+                                 Buffers: shared hit=4
+                     ->  Index Scan using product_variants_pkey on product_variants v  (cost=0.28..8.30 rows=1 width=96) (never executed)
+                           Index Cond: (id = ci.variant_id)
+               ->  Index Scan using products_pkey on products p  (cost=0.28..0.48 rows=1 width=74) (never executed)
+                     Index Cond: (id = v.product_id)
+ Planning:
+   Buffers: shared hit=201
+ Planning Time: 7.378 ms
+ Execution Time: 0.071 ms
+(28 rows)
+

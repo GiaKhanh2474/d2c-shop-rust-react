@@ -30,9 +30,19 @@ Every foreign key and every filter or sort column in `backend/migrations/0001_in
 docker compose up -d --build        # seeds 22 demo + 2000 bulk products
 docker compose exec -T postgres psql -U app -d app -f - < docs/test/explain.sql > docs/test/explain-output.txt
 ```
+Without Docker, run the same file with `psql -f docs/test/explain.sql` against any PostgreSQL 16 seeded by the backend.
 
-## Results
-Not captured yet. PostgreSQL runs only inside Docker on this machine, and Docker cannot start without WSL2 (BLOCKERS B-01). Once the command above has run, paste the output of `explain-output.txt` here and check that:
-- Q1 uses a Bitmap Index Scan on `idx_products_search` when `q` is set, or an Index Scan on the partial sort index when it is not. A Seq Scan on `products` is acceptable only if the table holds fewer than about 1000 rows.
-- Q2 does an Index Scan on `products_slug_key` and `idx_variants_product`.
-- Q3 uses `cart_items_user_id_variant_id_key` and the `LockRows` node, and completes in under 1 ms.
+## Results (captured 2026-12-11)
+Environment: native PostgreSQL 16.16 on Windows, seeded by the backend with 2022 products and 6124 variants. The full output is in [`explain-output.txt`](explain-output.txt).
+
+| # | Plan | Execution time |
+|---|---|---|
+| Q1a | Listing with `q=ao` in category `ao-thun-nam`, sort `best_selling`: Index Scan on `idx_products_active_sold` with the text-search filter; recursive category subtree via `categories_slug_key` | 3.9 ms |
+| Q1b | Listing, default sort `newest`: Index Scan on `idx_products_active_newest`, no sort node | 1.4 ms |
+| Q2 | Detail: Index Scan on `products_slug_key` + `categories_pkey`; variants via Bitmap Index Scan on `idx_variants_product` | 0.06 ms + 0.08 ms |
+| Q3 | Checkout lock: `LockRows` over `cart_items_user_id_variant_id_key` → `product_variants_pkey` → `products_pkey`, ordered by variant id | 0.12 ms |
+
+Notes:
+- **Q1a does not use `idx_products_search`.** The query `ao` matches 27% of products (552 of 2022). For a term that common, the planner correctly prefers walking the sort index and filtering, which avoids a separate sort step. The GIN index is there for rarer terms; that plan was not captured in this run.
+- **The "has stock" subplan scans `product_variants` sequentially.** It reads 6124 rows in 1.1 ms. At this size that is cheaper than an index scan. If the catalog grows 10× or more, a partial index on `product_variants(product_id) WHERE is_active AND stock > 0` should be added.
+- **No other sequential scans.** The only other sequential scan is on `categories` (16 rows).

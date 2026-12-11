@@ -129,7 +129,10 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let worker_handles = if config.run_workers {
-        workers::spawn_all(OrderJobConsumer::new(redis_conn, config.consumer_name.clone()), orders, idempotency)
+        // The consumer issues blocking XREADGROUP calls. On the shared multiplexed connection every
+        // cache and rate-limit command would queue behind them (BUG-005), so it gets its own connection.
+        let worker_conn = redis::connect(&config.redis_url).await.context("connecting the worker to Redis")?;
+        workers::spawn_all(OrderJobConsumer::new(worker_conn, config.consumer_name.clone()), orders, idempotency)
     } else {
         Vec::new()
     };

@@ -1,4 +1,4 @@
-# Final report: Phase 1, loop iteration 1
+# Final report: Phase 1, loop iteration 2
 
 Date: 2026-12-11. Prepared by role 1 (review) from the role 5 (testing) results.
 
@@ -11,12 +11,12 @@ docker compose up --build # then open https://localhost
 ## Exit criteria status
 | Criterion | Result | Status |
 |---|---|---|
-| All P0/P1 tests pass | 91 backend unit + HTTP tests pass; 41 frontend tests pass. 4 DB integration tests and 13 E2E tests are written and compile, but have **not run** (B-01). | **Partially verified** |
-| Backend service-layer coverage ≥ 70% | `src/application`: **97.8%** lines (1276/1305), 94% regions. Whole crate: 68.3% lines; most of the gap is the PostgreSQL/Redis adapters, which only the Docker suites exercise. | **Met** |
-| No high/critical vulnerabilities | `npm audit`: 0 vulnerabilities. `cargo audit`: 0 high/critical; 2 medium advisories in crates that are never compiled (see Security). | **Met** |
-| k6 p95 < 200 ms at 100 VUs | Script ready (`docs/test/k6/catalog.js`, validated with `k6 inspect`). **Not run** (B-01). | **Not verified** |
+| All P0/P1 tests pass | Backend: 91 unit + HTTP tests and 4 DB integration tests pass on real PostgreSQL 16. Frontend: 41 Vitest tests pass. E2E: 13 of 14 Playwright tests pass. The 14th checks nginx's HTTP→HTTPS redirect and needs the compose stack (B-01). | **Met, except the nginx-only check** |
+| Backend service-layer coverage ≥ 70% | `src/application`: **97.8%** lines (1276/1305). Whole crate: 68.3% lines in the unit run. | **Met** |
+| No high/critical vulnerabilities | `npm audit`: 0. `cargo audit`: 0 high/critical (2 medium advisories in never-compiled crates, reviewed). | **Met** |
+| k6 p95 < 200 ms at 100 VUs | **p95 1.6 ms**, p99 4.7 ms, 39 863 requests, 0% failed. Measured against the backend directly (T-24). | **Met** |
 
-The loop cannot be declared complete until the Docker-dependent suites have run. That needs WSL2, which only the machine owner can install (BLOCKERS B-01). Everything that does not depend on Docker passes. Iteration 1 found 4 bugs and fixed all of them (`bugs.md`).
+Iteration 1 found 4 bugs (BUG-001..004). Iteration 2 ran the suites that need a database and found 2 more (BUG-005, BUG-006). All 6 are fixed. The only check left is the nginx/compose layer: the HTTP→HTTPS redirect, TLS in front of 2 replicas, and the compose health checks. That needs Docker (B-01).
 
 ## Test results by requirement
 The full matrix is in [`test-plan.md`](test-plan.md). Summary:
@@ -37,7 +37,7 @@ The full matrix is in [`test-plan.md`](test-plan.md). Summary:
 ## Commands and output
 | Check | Command | Output |
 |---|---|---|
-| Backend tests | `cargo test` (PowerShell) | `test result: ok. 91 passed; 0 failed` (lib). The integration binary reports 4 passed, because each test skips when `TEST_DATABASE_URL` is unset. |
+| Backend tests | `TEST_DATABASE_URL=… cargo test` (PowerShell) | lib: `91 passed; 0 failed`; `db_integration`: `4 passed; 0 failed` on PostgreSQL 16.16 (oversell with 40 buyers on stock 10, webhook replay, append-only triggers, cancel) |
 | Backend lint | `cargo clippy --all-targets -- -D warnings` | clean |
 | Coverage | `cargo llvm-cov --lib --summary-only` | application/*.rs lines between 87.5% (`mod.rs`) and 100%; total 97.8% |
 | Rust audit | `cargo audit` | `warning: 1 allowed warning found`, exit 0 |
@@ -45,6 +45,9 @@ The full matrix is in [`test-plan.md`](test-plan.md). Summary:
 | Frontend tests | `npm test` | `Test Files 3 passed (3)`, `Tests 41 passed (41)` |
 | Frontend build | `npm run build` | 453.9 kB JS (135.5 kB gzip), 16.2 kB CSS (3.8 kB gzip) |
 | npm audit | `npm audit` | `found 0 vulnerabilities` |
+| E2E | `E2E_BASE_URL=https://localhost:5173 npx playwright test` | `13 passed`, 1 failed: `HTTP is redirected to HTTPS with HSTS` (needs nginx on port 80) |
+| Load test | `BASE_URL=http://127.0.0.1:8080 k6 run docs/test/k6/catalog.js` | `requests: 39863`, `p95: 1.6 ms  p99: 4.7 ms  avg: 0.6 ms  max: 132.8 ms`, `failed: 0.00%`; summary in `k6/summary.json` |
+| EXPLAIN ANALYZE | `psql -f docs/test/explain.sql` | all 3 queries use indexes, 0.06–3.9 ms; see `explain.md` |
 | Secret scan | regex scan for keys, private keys and literal passwords, excluding `node_modules`, `target`, `dist` and `.git` | no matches; no `.env` and no certificates committed |
 
 ## Security evidence
@@ -64,10 +67,16 @@ The full matrix is in [`test-plan.md`](test-plan.md). Summary:
     - the frontend image never serves plain HTTP content.
 
 ## Performance and database evidence
-- **k6:** `k6 run docs/test/k6/catalog.js` uses a ramping-vus scenario: up to 100 VUs, held for 60 s. The thresholds are p95 < 200 ms, failures < 1% and checks > 99%. The run writes `docs/test/k6/summary.json`. **Pending B-01.**
-- **EXPLAIN ANALYZE:** the plans are not captured yet (pending B-01).
-  - The queries and the indexes they are designed to use are listed in [`explain.md`](explain.md); the SQL is in [`explain.sql`](explain.sql).
-  - The index coverage review is done: every foreign key and every filter or sort column has an index.
+- **k6** (`docs/test/k6/catalog.js`):
+  - Load: ramps to 100 VUs, holds them for 60 s. The mix is category list, listing with search/filter/sort, and product detail over 2022 products.
+  - Result: **p95 1.6 ms**, p99 4.7 ms, max 132.8 ms, 0% failed, 39 863 requests.
+  - Before the BUG-005 fix the same run gave p95 15.1 s.
+  - Environment (T-24): a single release backend on 127.0.0.1:8080, native PostgreSQL 16 and Redis 5. nginx and the second replica were not in the path. nginx adds TLS overhead but also spreads the load over 2 replicas.
+- **EXPLAIN ANALYZE** (full output in [`explain-output.txt`](explain-output.txt), notes in [`explain.md`](explain.md)):
+  - Q1 listing: 3.9 ms with search in a category subtree; 1.4 ms for the default sort.
+  - Q2 product detail: 0.06 ms + 0.08 ms.
+  - Q3 checkout row lock: 0.12 ms.
+  - Every plan uses indexes. The one sequential scan on a large table is the "has stock" check over 6124 variants (1.1 ms); the follow-up index is noted in `explain.md`.
 
 ## Decisions and assumptions
 Every decision and assumption is in [`../ASSUMPTIONS.md`](../ASSUMPTIONS.md):
@@ -79,7 +88,7 @@ Every decision and assumption is in [`../ASSUMPTIONS.md`](../ASSUMPTIONS.md):
 The ADRs (0001–0005) are in `docs/adr/`.
 
 ## Known limitations
-1. **Docker suites not run.** DB integration, E2E, k6 and EXPLAIN are blocked by the missing WSL2 on the build machine (B-01). That machine also cannot host a public deployment until Docker runs.
+1. **nginx/compose layer not run.** The DB, E2E, k6 and EXPLAIN suites ran on native PostgreSQL and Redis (T-24). `docker compose up` itself has not run on this machine, because it needs WSL2 (B-01). That covers nginx TLS, the 2 replicas, the HTTP→HTTPS redirect and the compose health checks.
 2. **Single shared DB role.** The application connects as the DB owner. The append-only rules are enforced by triggers rather than by revoking privileges (ADR-0004, Limitations).
 3. **No refunds or partial fulfilment.** A late payment after a cancellation is recorded as `REFUND_REQUIRED` for manual handling (A-22).
 4. **Fixed filter chips.** The size and color filter chips use a fixed list; there is no facet API (T-20).
